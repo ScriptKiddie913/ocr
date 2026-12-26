@@ -158,9 +158,10 @@
   #text {
     position: relative;
     min-width: 0;
-    overflow: auto;
+    overflow-y: auto;
+    overflow-x: hidden;
     padding: 20px 24px;
-    font: clamp(9.5px, 0.72vw, 12px)/1.65 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font: 12px/1.65 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
     white-space: pre;
     outline: none;
   }
@@ -341,12 +342,25 @@ function showPage(m, n) {
   return [wrap, svg, rects];
 }
 
+function fitText() {
+  const el = $("text");
+  const pad = 48;
+  const avail = el.clientWidth - pad;
+  const content = el.scrollWidth - pad;
+  if (avail > 0 && content > avail) {
+    const cur = parseFloat(getComputedStyle(el).fontSize) || 12;
+    const next = Math.max(8, cur * (avail / content));
+    el.style.fontSize = next.toFixed(2) + "px";
+  }
+}
+
 function add(text, low) {
   const d = document.createElement("div");
   d.className = low ? "line low" : "line";
   if (low) d.title = "Low confidence — check this line";
   d.textContent = text;
   $("text").append(d);
+  fitText();
   return d;
 }
 
@@ -355,6 +369,7 @@ async function send(file) {
   busy = true;
   $("open").disabled = $("copy").disabled = $("save").disabled = true;
   $("pages").replaceChildren(); $("text").replaceChildren();
+  $("text").style.fontSize = "";
   setStatus("Opening " + file.name + "…");
   let lines = 0;
   try {
@@ -387,6 +402,7 @@ $("save").onclick = () => {
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 };
+addEventListener("resize", fitText);
 addEventListener("dragover", e => { e.preventDefault(); $("pages").classList.add("over"); });
 addEventListener("dragleave", e => { if (!e.relatedTarget) $("pages").classList.remove("over"); });
 addEventListener("drop", e => {
