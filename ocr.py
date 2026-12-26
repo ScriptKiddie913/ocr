@@ -214,11 +214,12 @@ def process(gray):
         if cw is None:                                # character width, for column alignment
             widths = [crops[i].shape[1] / len(t) for i, (t, _) in results.items() if len(t) >= 4]
             cw = float(np.median(widths)) if widths else 0.5 * h
+            cw = max(0.35 * h, min(0.75 * h, cw))
         for k in range(start, end):
             bi, box, parts = jobs[k]
             text, confs = "", []
             left = min(j[1][0] for j in jobs if j[0] == bi)
-            base = left if left - margin > 0.4 * pw else margin
+            base = left if left - margin > 0.32 * pw else margin
             for spaces, i, x0 in parts:
                 t, c = results[i]
                 if not t.strip() or c < 0.5:
