@@ -153,31 +153,36 @@ def lines_of(block, h):
 
 
 def union(boxes):
-    a = np.array(boxes)
-    return [int(a[:, 0].min()), int(a[:, 1].min()), int(a[:, 2].max()), int(a[:, 3].max())]
+    return [int(min(b[0] for b in boxes)), int(min(b[1] for b in boxes)),
+            int(max(b[2] for b in boxes)), int(max(b[3] for b in boxes))]
 
 
 def chunks(line):
     """Cut a line at word gaps into pieces the model can read. Yields (spaces_before, box)."""
     y0, y1, boxes = line
     lh = max(1, y1 - y0)
-    words = []
+    words, w_boxes = [], []
     for b in sorted(boxes):
-        if words and b[0] - union(words[-1])[2] <= 0.28 * lh:
+        if words and b[0] - w_boxes[-1][2] <= 0.28 * lh:
             words[-1].append(b)
+            wb = w_boxes[-1]
+            wb[0], wb[1], wb[2], wb[3] = min(wb[0], b[0]), min(wb[1], b[1]), max(wb[2], b[2]), max(wb[3], b[3])
         else:
             words.append([b])
-    cur, spaces = [], 0
-    for word in words:
-        box = union(word)
-        units = [word] if box[2] - box[0] <= MAX_ASPECT * lh else [[b] for b in word]
-        for i, unit in enumerate(units):
-            u = union(unit)
-            gap = u[0] - union(cur)[2] if cur else 0
-            if cur and (gap > 1.5 * lh or u[2] - union(cur)[0] > MAX_ASPECT * lh):
+            w_boxes.append([b[0], b[1], b[2], b[3]])
+    cur, cx0, cx1, spaces = [], 0, 0, 0
+    for word, box in zip(words, w_boxes):
+        units = [(word, box)] if box[2] - box[0] <= MAX_ASPECT * lh else [([b], b) for b in word]
+        for i, (unit, u) in enumerate(units):
+            gap = u[0] - cx1 if cur else 0
+            if cur and (gap > 1.5 * lh or u[2] - cx0 > MAX_ASPECT * lh):
                 yield spaces, union(cur)
                 spaces = max(2, round(gap / (0.5 * lh))) if gap > 1.5 * lh else (1 if i == 0 else 0)
                 cur = []
+            if not cur:
+                cx0, cx1 = u[0], u[2]
+            else:
+                cx0, cx1 = min(cx0, u[0]), max(cx1, u[2])
             cur += unit
     if cur:
         yield spaces, union(cur)
@@ -210,7 +215,7 @@ def process(gray):
     cw, start = None, 0
     while start < len(jobs):
         end, n = start, 0
-        while end < len(jobs) and n < 6:              # small fast batches for smooth streaming
+        while end < len(jobs) and n < 12:             # balanced batches for speed + smooth streaming
             n += len(jobs[end][2])
             end += 1
         ids = [i for j in jobs[start:end] for _, i, _ in j[2]]
