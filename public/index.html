@@ -244,13 +244,19 @@ async function* pagesOf(file) {
     pdfjs.GlobalWorkerOptions.workerSrc = PDFJS + "pdf.worker.min.mjs";
     const pdf = await pdfjs.getDocument({data: await file.arrayBuffer()}).promise;
     const total = Math.min(pdf.numPages, 20);
-    for (let n = 1; n <= total; n++) {
+    const render = async n => {
       const page = await pdf.getPage(n);
       const size = page.getViewport({scale: 1});
       const vp = page.getViewport({scale: Math.min(200 / 72, 2600 / Math.max(size.width, size.height))});
       const [c, g] = canvasFor(vp.width, vp.height);
       await page.render({canvasContext: g, viewport: vp}).promise;
-      yield {blob: await jpeg(c), n, total};
+      return {blob: await jpeg(c), n, total};
+    };
+    let next = total >= 1 ? render(1) : null;
+    for (let n = 1; n <= total; n++) {
+      const cur = await next;
+      next = n < total ? render(n + 1) : null;
+      yield cur;
     }
   } else {
     const img = await createImageBitmap(file);

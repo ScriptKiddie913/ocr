@@ -69,7 +69,9 @@ def deskew(gray):
     def score(a):
         return np.var(rotate(b, a).sum(axis=1, dtype=np.float64))
 
-    best = max(np.arange(-6, 6.1, 0.5), key=score)
+    best = max(np.arange(-6, 6.1, 1.0), key=score)
+    if abs(best) >= 1.0:
+        best = max((best - 0.5, best, best + 0.5), key=score)
     if abs(best) < 0.5 or score(best) < score(0) * 1.05:
         return gray
     return rotate(gray, best, flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
@@ -205,17 +207,14 @@ def process(gray):
     margin = min((j[1][0] for j in jobs), default=0)
     cw, start = None, 0
     while start < len(jobs):
-        end, n = start, 0
-        while end < len(jobs) and n < 8:              # small batches keep the text flowing
-            n += len(jobs[end][2])
-            end += 1
-        ids = [i for j in jobs[start:end] for _, i, _ in j[2]]
+        end = start + 1                               # stream one line at a time in real time
+        ids = [i for _, i, _ in jobs[start][2]]
         results = dict(zip(ids, read([crops[i] for i in ids])))
         if cw is None:                                # character width, for column alignment
             widths = [crops[i].shape[1] / len(t) for i, (t, _) in results.items() if len(t) >= 4]
-            cw = float(np.median(widths)) if widths else 0.5 * h
-            cw = max(0.35 * h, min(0.75 * h, cw))
-        col_w = max(cw, pw / 115)
+            if widths:
+                cw = max(0.35 * h, min(0.75 * h, float(np.median(widths))))
+        col_w = max(cw if cw is not None else 0.5 * h, pw / 115)
         for k in range(start, end):
             bi, box, parts = jobs[k]
             text, confs = "", []
