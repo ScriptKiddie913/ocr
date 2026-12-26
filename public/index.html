@@ -268,8 +268,8 @@ async function* pagesOf(file) {
   }
 }
 
-async function readPage({blob, n, total}) {
-  const res = await fetch("/ocr", {method: "POST", body: blob, headers: {"Content-Type": "application/octet-stream"}});
+async function readPage({n, total}, resPromise) {
+  const res = await resPromise;
   if (!res.ok) throw new Error("Page " + n + " failed (" + res.status + ")");
   const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
   let buffer = "", svg, rects = [], wrap, pageW = 1, pageH = 1, block = null, finished = false;
@@ -377,14 +377,32 @@ async function send(file) {
   $("pages").replaceChildren(); $("text").replaceChildren();
   $("text").style.fontSize = "";
   setStatus("Opening " + file.name + "…");
+  const t0 = performance.now();
   let lines = 0;
+  const startOcr = page => {
+    const resPromise = fetch("/ocr", {
+      method: "POST",
+      body: page.blob,
+      headers: {"Content-Type": "application/octet-stream"}
+    });
+    resPromise.catch(() => {});
+    return {page, resPromise};
+  };
   try {
-    for await (const page of pagesOf(file)) {
-      setStatus(`Reading page ${page.n} of ${page.total}…`);
-      await readPage(page);
+    const it = pagesOf(file);
+    const first = await it.next();
+    let current = first.done ? null : startOcr(first.value);
+    while (current) {
+      const nextTask = it.next().then(r => (r.done ? null : startOcr(r.value)));
+      nextTask.catch(() => {});
+      setStatus(`Reading page ${current.page.n} of ${current.page.total}…`);
+      await readPage(current.page, current.resPromise);
+      current = await nextTask;
     }
+    const ms = performance.now() - t0;
+    const dur = ms < 1000 ? `${Math.round(ms)}ms` : `${(ms / 1000).toFixed(2)}s`;
     lines = $("text").querySelectorAll(".line").length;
-    setStatus(lines ? `Done · ${lines} line${lines === 1 ? "" : "s"}` : "No text found");
+    setStatus(lines ? `Done · ${lines} line${lines === 1 ? "" : "s"} · ${dur}` : `No text found · ${dur}`);
   } catch (e) {
     setStatus(e.message || "Could not open that file.", true);
     if (!$("pages").children.length) $("pages").append($("drop"));
