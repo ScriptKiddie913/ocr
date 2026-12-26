@@ -1,0 +1,374 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Page reader</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; }
+  :root {
+    --bg: #f5f5f4;
+    --surface: #ffffff;
+    --ink: #171717;
+    --muted: #737373;
+    --subtle: #a3a3a3;
+    --border: #e5e5e5;
+    --border-strong: #d4d4d4;
+    --hover: #f5f5f4;
+    --danger: #b91c1c;
+  }
+  body {
+    margin: 0;
+    height: 100vh;
+    height: 100dvh;
+    display: flex;
+    flex-direction: column;
+    font: 14px/1.5 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    color: var(--ink);
+    background: var(--surface);
+    -webkit-font-smoothing: antialiased;
+  }
+  header {
+    display: flex;
+    gap: 10px;
+    align-items: center;
+    flex-wrap: wrap;
+    padding: 10px 16px;
+    border-bottom: 1px solid var(--border);
+    background: var(--surface);
+  }
+  h1 {
+    font-size: 15px;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+    margin: 0;
+  }
+  #status {
+    margin-right: auto;
+    font-size: 13px;
+    color: var(--muted);
+    padding-left: 8px;
+    border-left: 1px solid var(--border);
+  }
+  #status.err { color: var(--danger); }
+  .actions {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+  }
+  button {
+    font: inherit;
+    font-size: 13px;
+    font-weight: 500;
+    padding: 6px 12px;
+    border: 1px solid var(--border-strong);
+    border-radius: 6px;
+    background: var(--surface);
+    color: var(--ink);
+    cursor: pointer;
+    transition: background-color 0.12s, border-color 0.12s, color 0.12s;
+  }
+  button:hover:enabled {
+    background: var(--hover);
+    border-color: var(--subtle);
+  }
+  button.primary {
+    background: var(--ink);
+    border-color: var(--ink);
+    color: var(--surface);
+  }
+  button.primary:hover:enabled {
+    background: #303030;
+    border-color: #303030;
+  }
+  button:disabled {
+    opacity: 0.45;
+    cursor: default;
+  }
+  main {
+    flex: 1;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    min-height: 0;
+  }
+  #pages {
+    overflow: auto;
+    background: var(--bg);
+    padding: 20px;
+    border-right: 1px solid var(--border);
+  }
+  #drop {
+    width: 100%;
+    height: 100%;
+    min-height: 220px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    padding: 24px;
+    border: 1.5px dashed var(--border-strong);
+    border-radius: 8px;
+    background: var(--surface);
+    color: var(--ink);
+    text-align: center;
+  }
+  #drop:hover:enabled,
+  #pages.over #drop {
+    border-color: var(--ink);
+    background: #fafaf9;
+  }
+  #drop svg {
+    color: var(--muted);
+    margin-bottom: 4px;
+  }
+  #drop strong {
+    font-size: 14px;
+    font-weight: 500;
+  }
+  #drop span {
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .page {
+    position: relative;
+    margin-bottom: 16px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
+    overflow: hidden;
+  }
+  .page:last-child { margin-bottom: 0; }
+  .page img, .page svg { display: block; width: 100%; }
+  .page svg { position: absolute; inset: 0; height: 100%; }
+  rect {
+    fill: none;
+    stroke: rgba(0, 0, 0, 0.16);
+    stroke-width: 1;
+    vector-effect: non-scaling-stroke;
+    cursor: pointer;
+  }
+  rect.on {
+    fill: rgba(23, 23, 23, 0.1);
+    stroke: var(--ink);
+    stroke-width: 2;
+  }
+  #text {
+    overflow: auto;
+    padding: 20px 24px;
+    font: 13px/1.75 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    white-space: pre;
+    outline: none;
+  }
+  #text:empty::before {
+    content: attr(data-placeholder);
+    color: var(--subtle);
+    font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  }
+  .line {
+    min-height: 1.75em;
+    padding: 0 4px;
+    margin: 0 -4px;
+    border-radius: 3px;
+  }
+  .line:hover, .line.on { background: var(--hover); }
+  .low {
+    text-decoration: underline dotted var(--subtle);
+    text-underline-offset: 3px;
+  }
+  .sep {
+    border-top: 1px solid var(--border);
+    margin: 14px 0;
+  }
+  @media (max-width: 760px) {
+    main { grid-template-columns: 1fr; grid-template-rows: 1fr 1fr; }
+    #pages { border-right: 0; border-bottom: 1px solid var(--border); padding: 12px; }
+    #text { padding: 14px 16px; }
+    #status { order: 3; width: 100%; border-left: 0; padding-left: 0; }
+  }
+</style>
+<header>
+  <h1>Page reader</h1>
+  <span id="status" role="status">Printed English only</span>
+  <input type="file" id="file" accept=".pdf,image/*" hidden>
+  <div class="actions">
+    <button id="open" class="primary">Upload file</button>
+    <button id="copy" disabled>Copy text</button>
+    <button id="save" disabled>Download .txt</button>
+  </div>
+</header>
+<main>
+  <section id="pages">
+    <button id="drop" type="button">
+      <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+        <polyline points="14 2 14 8 20 8"/>
+        <line x1="12" y1="18" x2="12" y2="12"/>
+        <polyline points="9 15 12 12 15 15"/>
+      </svg>
+      <strong>Drop a PDF or image here</strong>
+      <span>or click to choose a file (up to 20 pages)</span>
+    </button>
+  </section>
+  <section id="text" contenteditable="plaintext-only" spellcheck="false" aria-label="Extracted text" data-placeholder="Extracted text will appear here line by line."></section>
+</main>
+<script type="module">
+const PDFJS = "https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/";
+const $ = id => document.getElementById(id);
+const NS = "http://www.w3.org/2000/svg";
+let busy = false;
+
+function setStatus(msg, isError = false) {
+  const el = $("status");
+  el.textContent = msg;
+  el.classList.toggle("err", isError);
+}
+
+function canvasFor(w, h) {
+  const c = document.createElement("canvas");
+  c.width = Math.round(w); c.height = Math.round(h);
+  const g = c.getContext("2d");
+  g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height);
+  return [c, g];
+}
+const jpeg = c => new Promise(ok => c.toBlob(ok, "image/jpeg", 0.85));
+
+async function* pagesOf(file) {
+  if (file.type === "application/pdf" || /\.pdf$/i.test(file.name)) {
+    const pdfjs = await import(PDFJS + "pdf.min.mjs");
+    pdfjs.GlobalWorkerOptions.workerSrc = PDFJS + "pdf.worker.min.mjs";
+    const pdf = await pdfjs.getDocument({data: await file.arrayBuffer()}).promise;
+    const total = Math.min(pdf.numPages, 20);
+    for (let n = 1; n <= total; n++) {
+      const page = await pdf.getPage(n);
+      const size = page.getViewport({scale: 1});
+      const vp = page.getViewport({scale: Math.min(200 / 72, 2600 / Math.max(size.width, size.height))});
+      const [c, g] = canvasFor(vp.width, vp.height);
+      await page.render({canvasContext: g, viewport: vp}).promise;
+      yield {blob: await jpeg(c), n, total};
+    }
+  } else {
+    const img = await createImageBitmap(file);
+    const big = Math.max(img.width, img.height);
+    const s = big < 1200 ? 2 : Math.min(1, 2600 / big);
+    const [c, g] = canvasFor(img.width * s, img.height * s);
+    g.drawImage(img, 0, 0, c.width, c.height);
+    yield {blob: await jpeg(c), n: 1, total: 1};
+  }
+}
+
+async function readPage({blob, n, total}) {
+  const res = await fetch("/ocr", {method: "POST", body: blob, headers: {"Content-Type": "application/octet-stream"}});
+  if (!res.ok) throw new Error("Page " + n + " failed (" + res.status + ")");
+  const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+  let buffer = "", svg, rects = [], block = null, finished = false;
+  for (;;) {
+    const {value, done} = await reader.read();
+    if (done) break;
+    const parts = (buffer + value).split("\n");
+    buffer = parts.pop();
+    for (const part of parts) {
+      if (!part.trim()) continue;
+      const m = JSON.parse(part);
+      if (m.type === "error") throw new Error(m.error);
+      if (m.type === "done") finished = true;
+      if (m.type === "page") {
+        if (n > 1) {
+          const sep = document.createElement("div");
+          sep.className = "sep";
+          $("text").append(sep);
+        }
+        [svg, rects] = showPage(m, n);
+      }
+      if (m.type === "line") {
+        if (block !== null && m.block !== block) add("");
+        block = m.block;
+        const r = rects[m.id], d = add(m.text, m.conf < 0.85);
+        r.classList.add("on");
+        setTimeout(() => r.classList.remove("on"), 400);
+        d.onmouseenter = () => r.classList.add("on");
+        d.onmouseleave = () => r.classList.remove("on");
+        r.onmouseenter = () => { r.classList.add("on"); d.classList.add("on"); };
+        r.onmouseleave = () => { r.classList.remove("on"); d.classList.remove("on"); };
+        r.onclick = () => d.scrollIntoView({block: "center"});
+        d.scrollIntoView({block: "nearest", inline: "start"});
+        setStatus(`Reading page ${n} of ${total}: line ${m.id + 1} of ${rects.length}`);
+      }
+    }
+  }
+  if (!finished) throw new Error("The connection dropped on page " + n);
+}
+
+function showPage(m, n) {
+  const wrap = document.createElement("div");
+  wrap.className = "page";
+  const img = new Image();
+  img.src = m.image; img.alt = "Page " + n;
+  img.style.aspectRatio = m.width + "/" + m.height;
+  const svg = document.createElementNS(NS, "svg");
+  svg.setAttribute("viewBox", `0 0 ${m.width} ${m.height}`);
+  const rects = m.boxes.map(([x0, y0, x1, y1]) => {
+    const r = document.createElementNS(NS, "rect");
+    for (const [k, v] of Object.entries({x: x0, y: y0, width: x1 - x0, height: y1 - y0})) r.setAttribute(k, v);
+    svg.append(r);
+    return r;
+  });
+  wrap.append(img, svg);
+  $("pages").append(wrap);
+  return [svg, rects];
+}
+
+function add(text, low) {
+  const d = document.createElement("div");
+  d.className = low ? "line low" : "line";
+  if (low) d.title = "Low confidence — check this line";
+  d.textContent = text;
+  $("text").append(d);
+  return d;
+}
+
+async function send(file) {
+  if (!file || busy) return;
+  busy = true;
+  $("open").disabled = $("copy").disabled = $("save").disabled = true;
+  $("pages").replaceChildren(); $("text").replaceChildren();
+  setStatus("Opening " + file.name + "…");
+  let lines = 0;
+  try {
+    for await (const page of pagesOf(file)) {
+      setStatus(`Reading page ${page.n} of ${page.total}…`);
+      await readPage(page);
+    }
+    lines = $("text").querySelectorAll(".line").length;
+    setStatus(lines ? `Done · ${lines} line${lines === 1 ? "" : "s"}` : "No text found");
+  } catch (e) {
+    setStatus(e.message || "Could not open that file.", true);
+    if (!$("pages").children.length) $("pages").append($("drop"));
+  }
+  busy = false;
+  $("open").disabled = false;
+  $("copy").disabled = $("save").disabled = !$("text").textContent.trim();
+  $("file").value = "";
+}
+
+const allText = () => $("text").innerText;
+$("open").onclick = $("drop").onclick = () => $("file").click();
+$("file").onchange = () => send($("file").files[0]);
+$("copy").onclick = () => navigator.clipboard.writeText(allText())
+  .then(() => setStatus("Text copied"));
+$("save").onclick = () => {
+  const url = URL.createObjectURL(new Blob([allText()], {type: "text/plain"}));
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = "text.txt";
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+};
+addEventListener("dragover", e => { e.preventDefault(); $("pages").classList.add("over"); });
+addEventListener("dragleave", e => { if (!e.relatedTarget) $("pages").classList.remove("over"); });
+addEventListener("drop", e => {
+  e.preventDefault();
+  $("pages").classList.remove("over");
+  send(e.dataTransfer.files[0]);
+});
+</script>

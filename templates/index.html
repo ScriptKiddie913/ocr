@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Page reader</title>
+<style>
+  *{box-sizing:border-box}
+  body{margin:0;height:100vh;display:flex;flex-direction:column;font:14px/1.5 system-ui,sans-serif;color:#000;background:#fff}
+  header{display:flex;gap:12px;align-items:center;flex-wrap:wrap;padding:10px 16px;border-bottom:1px solid #000}
+  h1{font-size:16px;margin:0 auto 0 0}
+  button{font:inherit;padding:5px 14px;border:1px solid #000;border-radius:0;background:#fff;color:#000;cursor:pointer}
+  button:hover:enabled{background:#000;color:#fff}
+  button:disabled{border-color:#bbb;color:#999;cursor:default}
+  main{flex:1;display:grid;grid-template-columns:1fr 1fr;min-height:0}
+  #pages{overflow:auto;background:#e6e6e6;padding:16px;border-right:1px solid #000}
+  #pages.over{background:#ccc}
+  .page{position:relative;margin-bottom:16px;background:#fff}
+  .page img,.page svg{display:block;width:100%}
+  .page svg{position:absolute;inset:0;height:100%}
+  rect{fill:none;stroke:#777;stroke-width:1;vector-effect:non-scaling-stroke}
+  rect.on{fill:rgba(0,0,0,.15);stroke:#000;stroke-width:2}
+  #text{overflow:auto;padding:16px;font:13px/1.7 ui-monospace,Consolas,monospace;white-space:pre}
+  .line{min-height:1.7em}
+  .line:hover,.line.on{background:#e6e6e6}
+  .low{text-decoration:underline dotted;text-underline-offset:3px}
+  .sep{border-top:1px solid #999;margin:12px 0}
+  @media(max-width:760px){main{grid-template-columns:1fr;grid-template-rows:1fr 1fr}#pages{border-right:0;border-bottom:1px solid #000}}
+</style>
+<header>
+  <h1>Page reader</h1>
+  <span id="status" role="status">Printed English. Dotted underline means check this line.</span>
+  <input type="file" id="file" accept=".pdf,image/*" hidden>
+  <button id="open">Open file</button>
+  <button id="copy" disabled>Copy text</button>
+  <button id="save" disabled>Download .txt</button>
+</header>
+<main>
+  <section id="pages">Drop a PDF or image here, or use Open file.</section>
+  <section id="text" contenteditable="plaintext-only" spellcheck="false" aria-label="Extracted text"></section>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const NS = "http://www.w3.org/2000/svg";
+let busy = false;
+
+async function send(f) {
+  if (!f || busy) return;
+  busy = true;
+  $("open").disabled = $("copy").disabled = $("save").disabled = true;
+  $("status").textContent = "Reading " + f.name + "…";
+  $("pages").replaceChildren(); $("text").replaceChildren();
+  try {
+    const body = new FormData();
+    body.append("file", f);
+    const res = await fetch("/ocr", {method: "POST", body});
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error);
+    data.pages.forEach(show);
+    const n = data.pages.reduce((s, p) => s + p.lines.length, 0);
+    $("status").textContent = n + " lines from " + data.pages.length + " of " + data.total + " page(s)";
+    $("copy").disabled = $("save").disabled = !n;
+  } catch (e) {
+    $("status").textContent = e.message || "Reading failed. Check the terminal window.";
+  }
+  busy = false;
+  $("open").disabled = false;
+  $("file").value = "";
+}
+
+function show(page, index) {
+  const wrap = document.createElement("div");
+  wrap.className = "page";
+  const img = new Image();
+  img.src = page.image;
+  img.alt = "Page " + (index + 1);
+  const svg = document.createElementNS(NS, "svg");
+  svg.setAttribute("viewBox", `0 0 ${page.width} ${page.height}`);
+  wrap.append(img, svg);
+  $("pages").append(wrap);
+  if (index) add("sep", "");
+  let block = null;
+  for (const l of page.lines) {
+    if (block !== null && l.block !== block) add("line", "\n");
+    block = l.block;
+    const r = document.createElementNS(NS, "rect");
+    const [x0, y0, x1, y1] = l.box;
+    for (const [k, v] of Object.entries({x: x0, y: y0, width: x1 - x0, height: y1 - y0})) r.setAttribute(k, v);
+    svg.append(r);
+    const d = add(l.conf < 0.85 ? "line low" : "line", l.text + "\n");
+    d.onmouseenter = () => { r.classList.add("on"); r.scrollIntoView({block: "nearest"}); };
+    d.onmouseleave = () => r.classList.remove("on");
+    r.onclick = () => d.scrollIntoView({block: "center"});
+  }
+}
+
+function add(cls, text) {
+  const d = document.createElement("div");
+  d.className = cls;
+  d.textContent = text.replace(/\n$/, "");
+  $("text").append(d);
+  return d;
+}
+
+const allText = () => [...$("text").children].map(d => d.textContent.replace(/\n$/, "")).join("\n");
+
+$("open").onclick = () => $("file").click();
+$("file").onchange = () => send($("file").files[0]);
+$("copy").onclick = () => navigator.clipboard.writeText(allText())
+  .then(() => $("status").textContent = "Text copied");
+$("save").onclick = () => {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([allText()], {type: "text/plain"}));
+  a.download = "text.txt";
+  a.click();
+};
+addEventListener("dragover", e => { e.preventDefault(); $("pages").classList.add("over"); });
+addEventListener("dragleave", () => $("pages").classList.remove("over"));
+addEventListener("drop", e => {
+  e.preventDefault();
+  $("pages").classList.remove("over");
+  send(e.dataTransfer.files[0]);
+});
+</script>
