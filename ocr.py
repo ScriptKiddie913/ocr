@@ -219,7 +219,7 @@ def process(gray):
             bi, box, parts = jobs[k]
             text, confs = "", []
             left = min(j[1][0] for j in jobs if j[0] == bi)
-            base = left if left - margin > 0.32 * pw else margin
+            base = left
             for spaces, i, x0 in parts:
                 t, c = results[i]
                 if not t.strip() or c < 0.5:

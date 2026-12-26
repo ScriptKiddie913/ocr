@@ -1,23 +1,28 @@
 <!doctype html>
 <html lang="en">
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Page reader</title>
 <style>
   *, *::before, *::after { box-sizing: border-box; }
   :root {
-    --bg: #f5f5f4;
+    --bg: #f3f2ef;
     --surface: #ffffff;
-    --ink: #171717;
-    --muted: #737373;
-    --subtle: #a3a3a3;
-    --border: #e5e5e5;
-    --border-strong: #d4d4d4;
-    --hover: #f5f5f4;
+    --surface-2: #faf9f6;
+    --ink: #18181b;
+    --muted: #6b6b70;
+    --subtle: #a1a1aa;
+    --border: #e4e2dd;
+    --border-strong: #d4d1ca;
+    --hover: #f4f3ef;
+    --warn: #b45309;
     --danger: #b91c1c;
   }
-  body {
+  html, body {
     margin: 0;
+    height: 100%;
+  }
+  body {
     height: 100vh;
     height: 100dvh;
     display: flex;
@@ -26,6 +31,7 @@
     color: var(--ink);
     background: var(--surface);
     -webkit-font-smoothing: antialiased;
+    padding-bottom: env(safe-area-inset-bottom);
   }
   header {
     display: flex;
@@ -39,17 +45,27 @@
   h1 {
     font-size: 15px;
     font-weight: 600;
-    letter-spacing: -0.01em;
+    letter-spacing: -0.015em;
     margin: 0;
   }
   #status {
     margin-right: auto;
-    font-size: 13px;
+    font-size: 12.5px;
     color: var(--muted);
-    padding-left: 8px;
-    border-left: 1px solid var(--border);
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    padding: 3px 10px;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
-  #status.err { color: var(--danger); }
+  #status.err {
+    color: var(--danger);
+    border-color: #fecaca;
+    background: #fef2f2;
+  }
   .actions {
     display: flex;
     gap: 8px;
@@ -65,6 +81,7 @@
     background: var(--surface);
     color: var(--ink);
     cursor: pointer;
+    touch-action: manipulation;
     transition: background-color 0.12s, border-color 0.12s, color 0.12s;
   }
   button:hover:enabled {
@@ -74,15 +91,36 @@
   button.primary {
     background: var(--ink);
     border-color: var(--ink);
-    color: var(--surface);
+    color: #fafafa;
   }
   button.primary:hover:enabled {
-    background: #303030;
-    border-color: #303030;
+    background: #27272a;
+    border-color: #27272a;
   }
   button:disabled {
     opacity: 0.45;
     cursor: default;
+  }
+  .mobile-tabs {
+    display: none;
+    gap: 4px;
+    padding: 6px 12px;
+    background: var(--surface-2);
+    border-bottom: 1px solid var(--border);
+  }
+  .mobile-tabs button {
+    flex: 1;
+    padding: 6px 8px;
+    font-size: 12.5px;
+    background: transparent;
+    border-color: transparent;
+    color: var(--muted);
+  }
+  .mobile-tabs button.active {
+    background: var(--surface);
+    border-color: var(--border);
+    color: var(--ink);
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
   }
   main {
     flex: 1;
@@ -109,15 +147,15 @@
     gap: 8px;
     padding: 24px;
     border: 1.5px dashed var(--border-strong);
-    border-radius: 8px;
-    background: var(--surface);
+    border-radius: 10px;
+    background: var(--surface-2);
     color: var(--ink);
     text-align: center;
   }
   #drop:hover:enabled,
   #pages.over #drop {
     border-color: var(--ink);
-    background: #fafaf9;
+    background: var(--surface);
   }
   #drop svg {
     color: var(--muted);
@@ -136,8 +174,8 @@
     margin-bottom: 16px;
     background: var(--surface);
     border: 1px solid var(--border);
-    border-radius: 4px;
-    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
+    border-radius: 6px;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
     overflow: hidden;
   }
   .page:last-child { margin-bottom: 0; }
@@ -145,13 +183,13 @@
   .page svg { position: absolute; inset: 0; height: 100%; }
   rect {
     fill: none;
-    stroke: rgba(0, 0, 0, 0.16);
+    stroke: rgba(24, 24, 27, 0.16);
     stroke-width: 1;
     vector-effect: non-scaling-stroke;
     cursor: pointer;
   }
   rect.on {
-    fill: rgba(23, 23, 23, 0.1);
+    fill: rgba(24, 24, 27, 0.09);
     stroke: var(--ink);
     stroke-width: 2;
   }
@@ -163,22 +201,24 @@
     padding: 20px 24px;
     font: 12px/1.65 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
     white-space: pre;
+    background: var(--surface);
     outline: none;
   }
   #text:empty::before {
     content: attr(data-placeholder);
     color: var(--subtle);
     font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    white-space: normal;
   }
   .line {
-    min-height: 1.75em;
-    padding: 0 4px;
-    margin: 0 -4px;
+    min-height: 1.65em;
+    padding: 0 5px;
+    margin: 0 -5px;
     border-radius: 3px;
   }
   .line:hover, .line.on { background: var(--hover); }
   .low {
-    text-decoration: underline dotted var(--subtle);
+    text-decoration: underline dotted var(--warn);
     text-underline-offset: 3px;
   }
   .sep {
@@ -186,10 +226,23 @@
     margin: 14px 0;
   }
   @media (max-width: 760px) {
-    main { grid-template-columns: 1fr; grid-template-rows: 1fr 1fr; }
+    header { padding: 10px 12px; gap: 8px; }
+    .actions { width: 100%; }
+    .actions button { flex: 1; min-height: 38px; padding: 7px 10px; font-size: 12.5px; }
+    #status { order: 3; width: 100%; margin-right: 0; text-align: center; }
+    .mobile-tabs { display: flex; }
+    main[data-view="split"] { grid-template-columns: 1fr; grid-template-rows: 42% 58%; }
+    main[data-view="pages"] { grid-template-columns: 1fr; grid-template-rows: 1fr; }
+    main[data-view="pages"] #text { display: none; }
+    main[data-view="text"] { grid-template-columns: 1fr; grid-template-rows: 1fr; }
+    main[data-view="text"] #pages { display: none; }
     #pages { border-right: 0; border-bottom: 1px solid var(--border); padding: 12px; }
-    #text { padding: 14px 16px; }
-    #status { order: 3; width: 100%; border-left: 0; padding-left: 0; }
+    #text {
+      padding: 14px 14px;
+      font-size: 13px !important;
+      white-space: pre-wrap;
+      overflow-wrap: break-word;
+    }
   }
 </style>
 <header>
@@ -202,7 +255,12 @@
     <button id="save" disabled>Download .txt</button>
   </div>
 </header>
-<main>
+<nav class="mobile-tabs" aria-label="View mode">
+  <button type="button" data-tab="split" class="active">Split</button>
+  <button type="button" data-tab="pages">Document</button>
+  <button type="button" data-tab="text">Text</button>
+</nav>
+<main id="main" data-view="split">
   <section id="pages">
     <button id="drop" type="button">
       <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -212,7 +270,7 @@
         <polyline points="9 15 12 12 15 15"/>
       </svg>
       <strong>Drop a PDF or image here</strong>
-      <span>or click to choose a file (up to 20 pages)</span>
+      <span>or tap to choose a file (up to 20 pages)</span>
     </button>
   </section>
   <section id="text" contenteditable="plaintext-only" spellcheck="false" aria-label="Extracted text" data-placeholder="Extracted text will appear here line by line."></section>
@@ -222,6 +280,15 @@ const PDFJS = "https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/";
 const $ = id => document.getElementById(id);
 const NS = "http://www.w3.org/2000/svg";
 let busy = false;
+
+for (const btn of document.querySelectorAll(".mobile-tabs button")) {
+  btn.onclick = () => {
+    $("main").dataset.view = btn.dataset.tab;
+    for (const b of document.querySelectorAll(".mobile-tabs button")) {
+      b.classList.toggle("active", b === btn);
+    }
+  };
+}
 
 function setStatus(msg, isError = false) {
   const el = $("status");
@@ -349,6 +416,7 @@ function showPage(m, n) {
 }
 
 function fitText() {
+  if (window.innerWidth <= 760) return;
   const el = $("text");
   const pad = 48;
   const avail = el.clientWidth - pad;
