@@ -35,32 +35,59 @@
   }
   header {
     display: flex;
-    gap: 10px;
+    gap: 12px;
     align-items: center;
     flex-wrap: wrap;
-    padding: 10px 16px;
+    padding: 10px 18px;
     border-bottom: 1px solid var(--border);
     background: var(--surface);
   }
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .brand svg {
+    color: var(--ink);
+    flex-shrink: 0;
+  }
   h1 {
-    font-size: 15px;
+    font-size: 14.5px;
     font-weight: 600;
     letter-spacing: -0.015em;
     margin: 0;
   }
   #status {
     margin-right: auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
     font-size: 12.5px;
     color: var(--muted);
     background: var(--surface-2);
     border: 1px solid var(--border);
     border-radius: 999px;
-    padding: 3px 10px;
+    padding: 4px 11px;
     max-width: 100%;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
+  #status::before {
+    content: "";
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--subtle);
+    flex-shrink: 0;
+  }
+  #status.busy::before {
+    background: #18181b;
+    animation: pulse 1.1s ease-in-out infinite;
+  }
+  #status.done::before { background: #15803d; }
+  #status.err::before { background: var(--danger); }
+  @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.25; } }
   #status.err {
     color: var(--danger);
     border-color: #fecaca;
@@ -169,9 +196,17 @@
     font-size: 12px;
     color: var(--muted);
   }
+  .page-label {
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--muted);
+    margin: 0 0 6px 2px;
+  }
   .page {
     position: relative;
-    margin-bottom: 16px;
+    margin-bottom: 18px;
     background: var(--surface);
     border: 1px solid var(--border);
     border-radius: 6px;
@@ -222,8 +257,25 @@
     text-underline-offset: 3px;
   }
   .sep {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin: 16px 0;
+    user-select: none;
+  }
+  .sep::before, .sep::after {
+    content: "";
+    flex: 1;
     border-top: 1px solid var(--border);
-    margin: 14px 0;
+  }
+  .sep::after {
+    content: attr(data-label);
+    flex: 0 0 auto;
+    border-top: 0;
+    font: 600 11px/1 system-ui, sans-serif;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--muted);
   }
   @media (max-width: 760px) {
     header { padding: 10px 12px; gap: 8px; }
@@ -246,7 +298,15 @@
   }
 </style>
 <header>
-  <h1>Page reader</h1>
+  <div class="brand">
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+      <polyline points="14 2 14 8 20 8"/>
+      <line x1="8" y1="13" x2="16" y2="13"/>
+      <line x1="8" y1="17" x2="13" y2="17"/>
+    </svg>
+    <h1>Page reader</h1>
+  </div>
   <span id="status" role="status">Printed English only</span>
   <input type="file" id="file" accept=".pdf,image/*" hidden>
   <div class="actions">
@@ -290,10 +350,12 @@ for (const btn of document.querySelectorAll(".mobile-tabs button")) {
   };
 }
 
-function setStatus(msg, isError = false) {
+function setStatus(msg, state = "idle") {
   const el = $("status");
   el.textContent = msg;
-  el.classList.toggle("err", isError);
+  el.classList.toggle("err", state === "err");
+  el.classList.toggle("busy", state === "busy");
+  el.classList.toggle("done", state === "done");
 }
 
 function canvasFor(w, h) {
@@ -314,7 +376,7 @@ async function* pagesOf(file) {
     const render = async n => {
       const page = await pdf.getPage(n);
       const size = page.getViewport({scale: 1});
-      const vp = page.getViewport({scale: Math.min(200 / 72, 2600 / Math.max(size.width, size.height))});
+      const vp = page.getViewport({scale: Math.min(165 / 72, 1900 / Math.max(size.width, size.height))});
       const [c, g] = canvasFor(vp.width, vp.height);
       await page.render({canvasContext: g, viewport: vp}).promise;
       return {blob: await jpeg(c), n, total};
@@ -354,6 +416,7 @@ async function readPage({n, total}, resPromise) {
         if (n > 1) {
           const sep = document.createElement("div");
           sep.className = "sep";
+          sep.dataset.label = "Page " + n;
           $("text").append(sep);
         }
         pageW = m.width || 1;
@@ -388,7 +451,7 @@ async function readPage({n, total}, resPromise) {
           textEl.scrollTop = targetTextScroll;
         }
 
-        setStatus(`Reading page ${n} of ${total}: line ${m.id + 1} of ${rects.length}`);
+        setStatus(`Reading page ${n} of ${total}: line ${m.id + 1} of ${rects.length}`, "busy");
       }
     }
   }
@@ -396,6 +459,9 @@ async function readPage({n, total}, resPromise) {
 }
 
 function showPage(m, n) {
+  const label = document.createElement("div");
+  label.className = "page-label";
+  label.textContent = "Page " + n;
   const wrap = document.createElement("div");
   wrap.className = "page";
   const img = new Image();
@@ -410,8 +476,8 @@ function showPage(m, n) {
     return r;
   });
   wrap.append(img, svg);
-  $("pages").append(wrap);
-  $("pages").scrollTop = Math.max(0, wrap.offsetTop - 20);
+  $("pages").append(label, wrap);
+  $("pages").scrollTop = Math.max(0, label.offsetTop - 16);
   return [wrap, svg, rects];
 }
 
@@ -444,7 +510,7 @@ async function send(file) {
   $("open").disabled = $("copy").disabled = $("save").disabled = true;
   $("pages").replaceChildren(); $("text").replaceChildren();
   $("text").style.fontSize = "";
-  setStatus("Opening " + file.name + "…");
+  setStatus("Opening " + file.name + "…", "busy");
   const t0 = performance.now();
   let lines = 0;
   const startOcr = page => {
@@ -458,21 +524,28 @@ async function send(file) {
   };
   try {
     const it = pagesOf(file);
-    const first = await it.next();
-    let current = first.done ? null : startOcr(first.value);
-    while (current) {
-      const nextTask = it.next().then(r => (r.done ? null : startOcr(r.value)));
-      nextTask.catch(() => {});
-      setStatus(`Reading page ${current.page.n} of ${current.page.total}…`);
+    const queue = [];
+    const enqueue = async () => {
+      const nxt = await it.next();
+      if (!nxt.done) queue.push(startOcr(nxt.value));
+      return !nxt.done;
+    };
+    await enqueue();
+    await enqueue();
+    while (queue.length) {
+      const current = queue.shift();
+      const more = enqueue();
+      more.catch(() => {});
+      setStatus(`Reading page ${current.page.n} of ${current.page.total}…`, "busy");
       await readPage(current.page, current.resPromise);
-      current = await nextTask;
+      await more;
     }
     const ms = performance.now() - t0;
     const dur = ms < 1000 ? `${Math.round(ms)}ms` : `${(ms / 1000).toFixed(2)}s`;
     lines = $("text").querySelectorAll(".line").length;
-    setStatus(lines ? `Done · ${lines} line${lines === 1 ? "" : "s"} · ${dur}` : `No text found · ${dur}`);
+    setStatus(lines ? `Done · ${lines} line${lines === 1 ? "" : "s"} · ${dur}` : `No text found · ${dur}`, "done");
   } catch (e) {
-    setStatus(e.message || "Could not open that file.", true);
+    setStatus(e.message || "Could not open that file.", "err");
     if (!$("pages").children.length) $("pages").append($("drop"));
   }
   busy = false;
@@ -485,7 +558,7 @@ const allText = () => $("text").innerText;
 $("open").onclick = $("drop").onclick = () => $("file").click();
 $("file").onchange = () => send($("file").files[0]);
 $("copy").onclick = () => navigator.clipboard.writeText(allText())
-  .then(() => setStatus("Text copied"));
+  .then(() => setStatus("Text copied", "done"));
 $("save").onclick = () => {
   const url = URL.createObjectURL(new Blob([allText()], {type: "text/plain"}));
   const a = document.createElement("a");

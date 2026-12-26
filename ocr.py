@@ -7,8 +7,10 @@ import onnxruntime as ort
 CHARS = string.digits + string.ascii_letters + string.punctuation + " "
 H, W = 32, 320
 MAX_ASPECT = 9.0          # longer pieces get squeezed, so lines are cut into chunks
+_opts = ort.SessionOptions()
+_opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
 _sess = ort.InferenceSession(os.path.join(os.path.dirname(os.path.abspath(__file__)), "ocr_int8.onnx"),
-                             providers=["CPUExecutionProvider"])
+                             sess_options=_opts, providers=["CPUExecutionProvider"])
 
 
 def prepare(gray):
@@ -58,7 +60,7 @@ def flatten(gray):
 
 
 def deskew(gray):
-    s = min(1.0, 800 / max(gray.shape))
+    s = min(1.0, 500 / max(gray.shape))
     b = binarize(cv2.resize(gray, None, fx=s, fy=s, interpolation=cv2.INTER_AREA))
     h, w = b.shape
 
@@ -117,7 +119,7 @@ def split(boxes, axis, min_gap):
 
 def is_column(group, h):
     width = max(b[2] for b in group) - min(b[0] for b in group)
-    return width > 10 * h and len(split(group, 1, 0)) >= 3
+    return width > 10 * h and len(split(group, 1, 0)) >= 14
 
 
 def blocks(boxes, h, depth=0):
@@ -207,8 +209,11 @@ def process(gray):
     margin = min((j[1][0] for j in jobs), default=0)
     cw, start = None, 0
     while start < len(jobs):
-        end = start + 1                               # stream one line at a time in real time
-        ids = [i for _, i, _ in jobs[start][2]]
+        end, n = start, 0
+        while end < len(jobs) and n < 6:              # small fast batches for smooth streaming
+            n += len(jobs[end][2])
+            end += 1
+        ids = [i for j in jobs[start:end] for _, i, _ in j[2]]
         results = dict(zip(ids, read([crops[i] for i in ids])))
         if cw is None:                                # character width, for column alignment
             widths = [crops[i].shape[1] / len(t) for i, (t, _) in results.items() if len(t) >= 4]
