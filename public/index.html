@@ -158,12 +158,10 @@
   #text {
     position: relative;
     min-width: 0;
-    overflow-y: auto;
-    overflow-x: hidden;
+    overflow: auto;
     padding: 20px 24px;
-    font: clamp(10px, 0.82vw, 12.5px)/1.65 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-    white-space: pre-wrap;
-    overflow-wrap: break-word;
+    font: clamp(9.5px, 0.72vw, 12px)/1.65 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    white-space: pre;
     outline: none;
   }
   #text:empty::before {
@@ -267,7 +265,7 @@ async function readPage({blob, n, total}) {
   const res = await fetch("/ocr", {method: "POST", body: blob, headers: {"Content-Type": "application/octet-stream"}});
   if (!res.ok) throw new Error("Page " + n + " failed (" + res.status + ")");
   const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
-  let buffer = "", svg, rects = [], wrap, pageH = 1, block = null, finished = false;
+  let buffer = "", svg, rects = [], wrap, pageW = 1, pageH = 1, block = null, finished = false;
   for (;;) {
     const {value, done} = await reader.read();
     if (done) break;
@@ -284,6 +282,7 @@ async function readPage({blob, n, total}) {
           sep.className = "sep";
           $("text").append(sep);
         }
+        pageW = m.width || 1;
         pageH = m.height || 1;
         [wrap, svg, rects] = showPage(m, n);
       }
@@ -301,15 +300,18 @@ async function readPage({blob, n, total}) {
         r.onclick = () => d.scrollIntoView({block: "center"});
 
         const pagesEl = $("pages");
-        const ry = wrap.offsetTop + (parseFloat(r.getAttribute("y")) / pageH) * wrap.clientHeight;
-        const rh = (parseFloat(r.getAttribute("height")) / pageH) * wrap.clientHeight;
-        if (ry < pagesEl.scrollTop + 20 || ry + rh > pagesEl.scrollTop + pagesEl.clientHeight - 20) {
-          pagesEl.scrollTop = Math.max(0, ry - pagesEl.clientHeight * 0.35);
+        const boxY = parseFloat(r.getAttribute("y")) || 0;
+        const pageClientH = wrap.clientHeight || (wrap.clientWidth * (pageH / pageW));
+        const ry = wrap.offsetTop + (boxY / pageH) * pageClientH;
+        const targetPageScroll = Math.max(0, ry - pagesEl.clientHeight * 0.4);
+        if (Math.abs(pagesEl.scrollTop - targetPageScroll) > 48) {
+          pagesEl.scrollTop = targetPageScroll;
         }
 
         const textEl = $("text");
-        if (d.offsetTop < textEl.scrollTop + 20 || d.offsetTop + d.offsetHeight > textEl.scrollTop + textEl.clientHeight - 20) {
-          textEl.scrollTop = Math.max(0, d.offsetTop - textEl.clientHeight * 0.7);
+        const targetTextScroll = Math.max(0, d.offsetTop - textEl.clientHeight * 0.7);
+        if (d.offsetTop > textEl.scrollTop + textEl.clientHeight * 0.75 || d.offsetTop < textEl.scrollTop + 20) {
+          textEl.scrollTop = targetTextScroll;
         }
 
         setStatus(`Reading page ${n} of ${total}: line ${m.id + 1} of ${rects.length}`);

@@ -215,6 +215,7 @@ def process(gray):
             widths = [crops[i].shape[1] / len(t) for i, (t, _) in results.items() if len(t) >= 4]
             cw = float(np.median(widths)) if widths else 0.5 * h
             cw = max(0.35 * h, min(0.75 * h, cw))
+        col_w = max(cw, pw / 115)
         for k in range(start, end):
             bi, box, parts = jobs[k]
             text, confs = "", []
@@ -224,7 +225,7 @@ def process(gray):
                 t, c = results[i]
                 if not t.strip() or c < 0.5:
                     continue
-                col = max(0, int((x0 - base) / cw))
+                col = max(0, int((x0 - base) / col_w))
                 if not text:
                     text = " " * col + t
                 elif spaces >= 2:
