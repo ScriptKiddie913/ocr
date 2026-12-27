@@ -5,12 +5,18 @@ import numpy as np
 import onnxruntime as ort
 
 CHARS = string.digits + string.ascii_letters + string.punctuation + " "
-H, W = 32, 320
-MAX_ASPECT = 9.0          # longer pieces get squeezed, so lines are cut into chunks
+H, W = 32, 640
+MAX_ASPECT = 40.0         # fits typical book lines in 1 crop for 640x32 (160 CTC steps)
 _opts = ort.SessionOptions()
 _opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
-_sess = ort.InferenceSession(os.path.join(os.path.dirname(os.path.abspath(__file__)), "ocr_int8.onnx"),
+_opts.intra_op_num_threads = min(10, os.cpu_count() or 8)
+_opts.inter_op_num_threads = 1
+_opts.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
+_opts.add_session_config_entry("session.intra_op.allow_spinning", "0")
+_opts.add_session_config_entry("session.set_denormal_as_zero", "1")
+_sess = ort.InferenceSession(os.path.join(os.path.dirname(os.path.abspath(__file__)), "ByteInk.onnx"),
                              sess_options=_opts, providers=["CPUExecutionProvider"])
+_BATCH = 16
 
 
 def prepare(gray):
@@ -19,31 +25,34 @@ def prepare(gray):
     a = cv2.resize(gray, (nw, H), interpolation=cv2.INTER_AREA if h > H else cv2.INTER_LINEAR)
     out = np.full((H, W), int(np.median(a[::4, ::4])), np.uint8)
     out[:, :nw] = a
-    mean, std = cv2.meanStdDev(out)
-    m = float(mean[0, 0]) / 255.0
-    s = float(std[0, 0]) / 255.0 + 0.05
-    x = out.astype(np.float32)
-    x *= (1.0 / (255.0 * s))
-    x -= (m / s)
+    x = out.astype(np.float32) * (1.0 / 255.0)
+    m = float(x.mean())
+    s = float(x.std()) + 0.05
+    x -= m
+    x *= (1.0 / s)
     return x[None]
 
 
 def read(crops):
     """Return [(text, confidence)] for grayscale crops."""
     out = []
-    for i in range(0, len(crops), 32):
-        x = np.stack([prepare(c) for c in crops[i:i + 32]])
+    for i in range(0, len(crops), _BATCH):
+        x = np.stack([prepare(c) for c in crops[i:i + _BATCH]])
         logits = _sess.run(None, {"image": x})[0]
-        e = np.exp(logits - logits.max(-1, keepdims=True))
-        probs = e / e.sum(-1, keepdims=True)
-        for seq in probs:
-            prev, text, conf = 0, [], []
-            for t, k in enumerate(seq.argmax(-1)):
-                if k and k != prev:
-                    text.append(CHARS[k - 1])
-                    conf.append(seq[t, k])
-                prev = k
-            out.append(("".join(text), float(np.mean(conf)) if conf else 0.0))
+        mx = logits.max(-1, keepdims=True)
+        inv_sum_e = 1.0 / np.exp(logits - mx).sum(-1)
+        ks = logits.argmax(-1)
+        prev = np.zeros_like(ks)
+        prev[:, 1:] = ks[:, :-1]
+        keep = (ks != 0) & (ks != prev)
+        for seq_k, seq_m, seq_p in zip(ks, keep, inv_sum_e):
+            sel = seq_k[seq_m]
+            if len(sel):
+                text = "".join(CHARS[k - 1] for k in sel)
+                conf = float(seq_p[seq_m].mean())
+            else:
+                text, conf = "", 0.0
+            out.append((text, conf))
     return out
 
 
@@ -57,15 +66,21 @@ def flatten(gray):
     if np.median(gray) < 128:
         gray = 255 - gray
     out = gray.copy()
-    n, _, stats, _ = cv2.connectedComponentsWithStats((gray < 110).astype(np.uint8), 8)
-    for x, y, w, h, area in stats[1:]:
-        if w >= 100 and h >= 25 and area > 0.5 * w * h:
-            out[y:y + h, x:x + w] = 255 - gray[y:y + h, x:x + w]
+    gh, gw = gray.shape
+    n, _, stats, _ = cv2.connectedComponentsWithStats((gray[::4, ::4] < 110).astype(np.uint8), 8)
+    if n > 1:
+        s = stats[1:]
+        w, h, area = s[:, 2], s[:, 3], s[:, 4]
+        mask = (w >= 25) & (h >= 6) & (area > 0.5 * w * h)
+        for x, y, wi, hi, _ in s[mask]:
+            x0, y0 = x * 4, y * 4
+            x1, y1 = min(gw, (x + wi) * 4), min(gh, (y + hi) * 4)
+            out[y0:y1, x0:x1] = 255 - gray[y0:y1, x0:x1]
     return out
 
 
 def deskew(gray):
-    s = min(1.0, 500 / max(gray.shape))
+    s = min(1.0, 400 / max(gray.shape))
     b = binarize(cv2.resize(gray, None, fx=s, fy=s, interpolation=cv2.INTER_AREA))
     h, w = b.shape
 
@@ -92,21 +107,21 @@ def components(gray):
         cv2.morphologyEx(b, cv2.MORPH_OPEN, np.ones((90, 1), np.uint8))   # borders, underlines
     b = b & ~cv2.dilate(rules, np.ones((3, 3), np.uint8))
     n, _, stats, _ = cv2.connectedComponentsWithStats(b, 8)
-    boxes, fill = [], []
-    for x, y, w, h, area in stats[1:]:
-        if area < 4 or h > ph * 0.2 or w > pw * 0.6:
-            continue                                  # noise, pictures, frames
-        if w > 15 * h or h > 15 * w:
-            continue                                  # ruling lines
-        boxes.append((x, y, x + w, y + h))
-        fill.append(area / (w * h))
-    if not boxes:
+    if n <= 1:
         return [], 0
-    tall = [b[3] - b[1] for b in boxes if b[3] - b[1] >= 6]
-    med = float(np.median(tall)) if tall else 10.0
+    s = stats[1:]
+    xs, ys, ws, hs, areas = s[:, 0], s[:, 1], s[:, 2], s[:, 3], s[:, 4]
+    valid = (areas >= 4) & (hs <= ph * 0.2) & (ws <= pw * 0.6) & (ws <= 15 * hs) & (hs <= 15 * ws)
+    if not np.any(valid):
+        return [], 0
+    xs, ys, ws, hs, areas = xs[valid], ys[valid], ws[valid], hs[valid], areas[valid]
+    tall = hs[hs >= 6]
+    med = float(np.median(tall)) if len(tall) else 10.0
+    fill = areas / (ws * hs)
     # a tall, mostly empty shape is a frame or icon, and it would swallow the text inside it
-    boxes = [bx for bx, f in zip(boxes, fill)
-             if bx[3] - bx[1] <= 8 * med and not (bx[3] - bx[1] > 3.5 * med and f < 0.2)]
+    keep = (hs <= 8 * med) & ~((hs > 3.5 * med) & (fill < 0.2))
+    xs, ys, ws, hs = xs[keep], ys[keep], ws[keep], hs[keep]
+    boxes = list(zip(xs.tolist(), ys.tolist(), (xs + ws).tolist(), (ys + hs).tolist()))
     return boxes, med
 
 
@@ -180,9 +195,9 @@ def chunks(line):
         units = [(word, box)] if box[2] - box[0] <= MAX_ASPECT * lh else [([b], b) for b in word]
         for i, (unit, u) in enumerate(units):
             gap = u[0] - cx1 if cur else 0
-            if cur and (gap > 1.5 * lh or u[2] - cx0 > MAX_ASPECT * lh):
+            if cur and (gap > 2.0 * lh or u[2] - cx0 > MAX_ASPECT * lh):
                 yield spaces, union(cur)
-                spaces = max(2, round(gap / (0.5 * lh))) if gap > 1.5 * lh else (1 if i == 0 else 0)
+                spaces = max(2, round(gap / (0.5 * lh))) if gap > 2.0 * lh else (1 if i == 0 else 0)
                 cur = []
             if not cur:
                 cx0, cx1 = u[0], u[2]
@@ -216,12 +231,18 @@ def process(gray):
                 box = union(line[2])
                 jobs.append((bi, box, parts))
     yield "page", gray, [j[1] for j in jobs]
-    margin = min((j[1][0] for j in jobs), default=0)
+    block_left = {}
+    for bi, box, _ in jobs:
+        if bi not in block_left or box[0] < block_left[bi]:
+            block_left[bi] = box[0]
     cw, start = None, 0
     while start < len(jobs):
         end, n = start, 0
-        while end < len(jobs) and n < 12:             # balanced batches for speed + smooth streaming
-            n += len(jobs[end][2])
+        while end < len(jobs):
+            c = len(jobs[end][2])
+            if n > 0 and n + c > _BATCH:
+                break
+            n += c
             end += 1
         ids = [i for j in jobs[start:end] for _, i, _ in j[2]]
         results = dict(zip(ids, read([crops[i] for i in ids])))
@@ -229,17 +250,19 @@ def process(gray):
             widths = [crops[i].shape[1] / len(t) for i, (t, _) in results.items() if len(t) >= 4]
             if widths:
                 cw = max(0.35 * h, min(0.75 * h, float(np.median(widths))))
-        col_w = max(cw if cw is not None else 0.5 * h, pw / 115)
+        eff_cw = cw if cw is not None else 0.5 * h
+        col_w = max(eff_cw, pw / 115)
         for k in range(start, end):
             bi, box, parts = jobs[k]
             text, confs = "", []
-            left = min(j[1][0] for j in jobs if j[0] == bi)
-            base = left
+            base = block_left[bi]
             for spaces, i, x0 in parts:
                 t, c = results[i]
-                if not t.strip() or c < 0.5:
+                t = t.strip()
+                if not t or c < 0.5:
                     continue
-                col = max(0, int((x0 - base) / col_w))
+                dx = x0 - base
+                col = max(0, round(dx / (eff_cw if not text and dx < 4 * h else col_w)))
                 if not text:
                     text = " " * col + t
                 elif spaces >= 2:

@@ -1,0 +1,35 @@
+{
+  "model_name": "ByteInk V1",
+  "model_type": "ctc_ocr",
+  "version": "1.0.0",
+  "language": "en",
+  "quantization": "int8",
+  "input": {
+    "name": "pixels",
+    "dtype": "uint8",
+    "shape": [
+      "batch",
+      1,
+      32,
+      320
+    ]
+  },
+  "outputs": {
+    "tokens": {
+      "dtype": "int64",
+      "shape": [
+        "batch",
+        80
+      ]
+    },
+    "probs": {
+      "dtype": "float32",
+      "shape": [
+        "batch",
+        80
+      ]
+    }
+  },
+  "ctc_blank_id": 0,
+  "charset": "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~ "
+}
