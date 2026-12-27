@@ -17,10 +17,15 @@ def prepare(gray):
     h, w = gray.shape
     nw = min(W, max(1, round(w * H / h)))
     a = cv2.resize(gray, (nw, H), interpolation=cv2.INTER_AREA if h > H else cv2.INTER_LINEAR)
-    out = np.full((H, W), int(np.median(a)), np.uint8)
+    out = np.full((H, W), int(np.median(a[::4, ::4])), np.uint8)
     out[:, :nw] = a
-    x = out.astype(np.float32) / 255
-    return ((x - x.mean()) / (x.std(ddof=1) + 0.05))[None].astype(np.float32)
+    mean, std = cv2.meanStdDev(out)
+    m = float(mean[0, 0]) / 255.0
+    s = float(std[0, 0]) / 255.0 + 0.05
+    x = out.astype(np.float32)
+    x *= (1.0 / (255.0 * s))
+    x -= (m / s)
+    return x[None]
 
 
 def read(crops):
@@ -71,7 +76,7 @@ def deskew(gray):
     def score(a):
         return np.var(rotate(b, a).sum(axis=1, dtype=np.float64))
 
-    best = max(np.arange(-6, 6.1, 1.0), key=score)
+    best = max(np.arange(-6, 6.1, 1.5), key=score)
     if abs(best) >= 1.0:
         best = max((best - 0.5, best, best + 0.5), key=score)
     if abs(best) < 0.5 or score(best) < score(0) * 1.05:

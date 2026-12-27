@@ -212,6 +212,8 @@
     border-radius: 6px;
     box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
     overflow: hidden;
+    content-visibility: auto;
+    contain-intrinsic-size: 1px 800px;
   }
   .page:last-child { margin-bottom: 0; }
   .page img, .page svg { display: block; width: 100%; }
@@ -348,6 +350,7 @@
   <input type="file" id="cam-file" accept="image/*" capture="environment" hidden>
   <div class="actions">
     <button id="open" class="primary">Upload file</button>
+    <button id="stop" hidden>Stop</button>
     <button id="cam">Camera</button>
     <button id="copy" disabled>Copy text</button>
     <button id="save" disabled>Download .txt</button>
@@ -368,7 +371,7 @@
         <polyline points="9 15 12 12 15 15"/>
       </svg>
       <strong>Drop a PDF or image here</strong>
-      <span>or tap to choose a file (up to 20 pages)</span>
+      <span>or tap to choose a file (PDF or image, any length)</span>
     </button>
   </section>
   <section id="text" contenteditable="plaintext-only" spellcheck="false" aria-label="Extracted text" data-placeholder="Extracted text will appear here line by line."></section>
@@ -387,6 +390,7 @@ const PDFJS = "https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/";
 const $ = id => document.getElementById(id);
 const NS = "http://www.w3.org/2000/svg";
 let busy = false;
+let aborter = null;
 
 for (const btn of document.querySelectorAll(".mobile-tabs button")) {
   btn.onclick = () => {
@@ -412,26 +416,30 @@ function canvasFor(w, h) {
   g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height);
   return [c, g];
 }
-const jpeg = c => new Promise(ok => c.toBlob(ok, "image/jpeg", 0.85));
+const jpeg = c => new Promise(ok => c.toBlob(ok, "image/jpeg", 0.8));
 
-async function* pagesOf(file) {
+async function* pagesOf(file, signal) {
   if (file.type === "application/pdf" || /\.pdf$/i.test(file.name)) {
     const pdfjs = await import(PDFJS + "pdf.min.mjs");
     pdfjs.GlobalWorkerOptions.workerSrc = PDFJS + "pdf.worker.min.mjs";
     const pdf = await pdfjs.getDocument({data: await file.arrayBuffer()}).promise;
-    const total = Math.min(pdf.numPages, 20);
+    const total = pdf.numPages;
     const render = async n => {
+      if (signal?.aborted) return null;
       const page = await pdf.getPage(n);
       const size = page.getViewport({scale: 1});
       const vp = page.getViewport({scale: Math.min(165 / 72, 1900 / Math.max(size.width, size.height))});
       const [c, g] = canvasFor(vp.width, vp.height);
       await page.render({canvasContext: g, viewport: vp}).promise;
+      page.cleanup();
       return {blob: await jpeg(c), n, total};
     };
     let next = total >= 1 ? render(1) : null;
     for (let n = 1; n <= total; n++) {
+      if (signal?.aborted) break;
       const cur = await next;
-      next = n < total ? render(n + 1) : null;
+      if (!cur) break;
+      next = n < total && !signal?.aborted ? render(n + 1) : null;
       yield cur;
     }
   } else {
@@ -512,6 +520,7 @@ function showPage(m, n) {
   const wrap = document.createElement("div");
   wrap.className = "page";
   const img = new Image();
+  img.decoding = "async";
   img.src = m.image; img.alt = "Page " + n;
   img.style.aspectRatio = m.width + "/" + m.height;
   const svg = document.createElementNS(NS, "svg");
@@ -528,17 +537,22 @@ function showPage(m, n) {
   return [wrap, svg, rects];
 }
 
+let fitQueued = false;
 function fitText() {
-  if (window.innerWidth <= 760) return;
-  const el = $("text");
-  const pad = 48;
-  const avail = el.clientWidth - pad;
-  const content = el.scrollWidth - pad;
-  if (avail > 0 && content > avail) {
-    const cur = parseFloat(getComputedStyle(el).fontSize) || 12;
-    const next = Math.max(8, cur * (avail / content));
-    el.style.fontSize = next.toFixed(2) + "px";
-  }
+  if (window.innerWidth <= 760 || fitQueued) return;
+  fitQueued = true;
+  requestAnimationFrame(() => {
+    fitQueued = false;
+    const el = $("text");
+    const pad = 48;
+    const avail = el.clientWidth - pad;
+    const content = el.scrollWidth - pad;
+    if (avail > 0 && content > avail) {
+      const cur = parseFloat(getComputedStyle(el).fontSize) || 12;
+      const next = Math.max(8, cur * (avail / content));
+      el.style.fontSize = next.toFixed(2) + "px";
+    }
+  });
 }
 
 function add(text, low) {
@@ -554,7 +568,9 @@ function add(text, low) {
 async function send(file) {
   if (!file || busy) return;
   busy = true;
+  aborter = new AbortController();
   $("open").disabled = $("cam").disabled = $("copy").disabled = $("save").disabled = true;
+  $("stop").hidden = false;
   $("pages").replaceChildren(); $("text").replaceChildren();
   $("text").style.fontSize = "";
   setStatus("Opening " + file.name + "…", "busy");
@@ -564,22 +580,24 @@ async function send(file) {
     const resPromise = fetch("/ocr", {
       method: "POST",
       body: page.blob,
+      signal: aborter.signal,
       headers: {"Content-Type": "application/octet-stream"}
     });
     resPromise.catch(() => {});
     return {page, resPromise};
   };
   try {
-    const it = pagesOf(file);
+    const it = pagesOf(file, aborter.signal);
     const queue = [];
     const enqueue = async () => {
+      if (aborter.signal.aborted) return false;
       const nxt = await it.next();
-      if (!nxt.done) queue.push(startOcr(nxt.value));
+      if (!nxt.done && nxt.value) queue.push(startOcr(nxt.value));
       return !nxt.done;
     };
     await enqueue();
     await enqueue();
-    while (queue.length) {
+    while (queue.length && !aborter.signal.aborted) {
       const current = queue.shift();
       const more = enqueue();
       more.catch(() => {});
@@ -592,14 +610,24 @@ async function send(file) {
     lines = $("text").querySelectorAll(".line").length;
     setStatus(lines ? `Done · ${lines} line${lines === 1 ? "" : "s"} · ${dur}` : `No text found · ${dur}`, "done");
   } catch (e) {
-    setStatus(e.message || "Could not open that file.", "err");
-    if (!$("pages").children.length) $("pages").append($("drop"));
+    if (e && e.name === "AbortError") {
+      const ms = performance.now() - t0;
+      const dur = ms < 1000 ? `${Math.round(ms)}ms` : `${(ms / 1000).toFixed(2)}s`;
+      lines = $("text").querySelectorAll(".line").length;
+      setStatus(`Stopped · ${lines} line${lines === 1 ? "" : "s"} · ${dur}`, "done");
+    } else {
+      setStatus(e.message || "Could not open that file.", "err");
+      if (!$("pages").children.length) $("pages").append($("drop"));
+    }
   }
   busy = false;
+  aborter = null;
+  $("stop").hidden = true;
   $("open").disabled = $("cam").disabled = false;
   $("copy").disabled = $("save").disabled = !$("text").textContent.trim();
   $("file").value = "";
 }
+$("stop").onclick = () => aborter?.abort();
 
 const allText = () => $("text").innerText;
 $("open").onclick = $("drop").onclick = () => $("file").click();
