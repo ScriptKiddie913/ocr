@@ -43,6 +43,11 @@ def index():
     return send_from_directory(PUBLIC, "index.html")
 
 
+@app.get("/health")
+def health():
+    return {"ok": True}, 200
+
+
 @app.post("/ocr")
 def ocr():
     """One page image in, newline-delimited JSON out, streamed."""
@@ -76,4 +81,6 @@ def ocr():
 
 
 if __name__ == "__main__":
-    app.run(host="127.0.0.1", port=8000)
+    port = int(os.environ.get("PORT", 8000))
+    host = "0.0.0.0" if "PORT" in os.environ else "127.0.0.1"
+    app.run(host=host, port=port)
